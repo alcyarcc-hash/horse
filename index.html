@@ -513,7 +513,7 @@ async function online(code){
   let d;try{d=await dial(code)}catch(e){if(N!==me)return;N={st:'idle'};menu(e.type==='peer-unavailable'?'That game is closed. Tap Play online to start a new one.':'Could not connect. Check your internet and try again.');return}
   if(N!==me){d.close();return}direct=d;wait();
   if(code)panel({t:'Joining…',m:'Found your friend. Starting the fight.',b:'Cancel',go:()=>menu()});
-  else panel({t:'Send this to a friend',m:'The fight starts as soon as they open it. Keep this page open.',link:(/github\.io$/.test(location.hostname)?'https://da.gd/cupvshorse':location.href.split('#')[0])+'#'+d.id,b:'Cancel',go:()=>menu()});
+  else panel({t:'Send this to a friend',m:'The fight starts as soon as they open it. Keep this page open.',link:location.href.split('#')[0]+'#'+d.id,b:'Cancel',go:()=>menu()});
 }
 function matched(md,o,sd){N.vs=o.peer;side=sd;gt=0;hist=[];lastSnap=-1;off=null;sent=0;sticky=0;inn={k:0,m:IDLE,at:0};lostT=0;lostAt=performance.now();stale=false;tnSeen=+o.presence.tn?.n||0;
   begin(md,fresh());hats=[0,0];hats[sd]=myHat;hats[1-sd]=HATS[o.presence.h|0]?o.presence.h|0:0;ban=['You are the '+NAME[sd].toLowerCase(),1.500,1];seen.cd=3}
