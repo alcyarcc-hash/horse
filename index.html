@@ -465,7 +465,7 @@ function panel(o){
   $('ti').textContent=o.t;$('msg').textContent=o.m;$('who').hidden=$('more').hidden=$('hat').hidden=!o.menu;$('b1').textContent=o.b;$('b1').hidden=false;$('b1').onclick=()=>{wake();o.go()};
   $('inv').style.display=o.inv&&inHost()?'':'none';$('send').hidden=$('link').hidden=!o.link;if(o.link){$('link').textContent=o.link;$('send').textContent='Send invite link'}
 }
-$('send').onclick=async()=>{const u=$('link').textContent;try{if(navigator.share)await navigator.share({title:'Merlot vs Mustang',text:'Fight me on a pizza',url:u});else{await navigator.clipboard.writeText(u);$('send').textContent='Link copied'}}catch(e){if(e.name!=='AbortError')$('send').textContent='Hold the link above to copy it'}};
+$('send').onclick=async()=>{const u=$('link').textContent;try{if(navigator.share)await navigator.share({title:"Merlot vs Mustang",text:'Fight me on a pizza',url:u});else{await navigator.clipboard.writeText(u);$('send').textContent='Link copied'}}catch(e){if(e.name!=='AbortError')$('send').textContent='Hold the link above to copy it'}};
 function menu(m){leave();mode='menu';S=fresh();S.p[0][0]=-1.3;S.p[1][0]=1.3;seen=look0(S);ban=null;say=[null,null];parts=[];dress();
   panel({t:'Merlot vs Mustang',m:m||'Knock them off the glass pizza. First to '+WIN+' wins.',b:'Play online',menu:1,inv:1,go:()=>online()})}
 function dress(){hats=[0,0];hats[side]=myHat;$('hn').textContent=HATS[myHat][0]+(wins||myHat?'':' (win to unlock more)');$('w0').setAttribute('aria-pressed',side===0);$('w1').setAttribute('aria-pressed',side===1)}
@@ -485,23 +485,53 @@ function over(){
 }
 
 /* ---- online. Two ways in, one protocol: each side shares one small object, always checked before use.
-   On claude.ai the page's live room carries it. On any other site a direct link between browsers does (PeerJS). ---- */
+   On claude.ai the page's live room carries it. On any other site the browsers find each other by invite code. ---- */
 let room=null,direct=null,N={st:'idle'},want=false,gt=0,hist=[],lastSnap=-1,off=null,sent=0,sticky=0,inn={k:0,m:IDLE,at:0},lostT=0,lastU=0,lostAt=0,stale=false,tn=0,tnSeen=0;
 const NOPE='Online needs you both signed in to Claude, with your friend invited to this page by email. You can still play on the same screen.';
 const ready=(async()=>{if(!inHost())return null;try{room=await window.claude.use('room')}catch(e){room=null}
   if(room)room.onPeers(()=>{},()=>{room=null;if(N.st!=='idle')menu(NOPE)});return room})();
-function lib(){return window.Peer?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>{s.remove();no(new Error('lib'))};document.head.append(s)})}
+/* Browsers meet on public message relays (tiny MQTT client below), then open a direct channel if their networks allow it.
+   Every message carries the sender's whole state and a counter, so lost, late or doubled ones do no harm. */
+const RELAYS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+function relay(url,topic,onmsg){
+  const enc=new TextEncoder(),dec=new TextDecoder(),str=s=>{const b=enc.encode(s);return[b.length>>8,b.length&255,...b]},pk=(t,b)=>{const l=[];let n=b.length;do{let d=n%128;n=n>>7;if(n)d|=128;l.push(d)}while(n);const o=new Uint8Array(1+l.length+b.length);o[0]=t;o.set(l,1);o.set(b,1+l.length);return o};
+  let w=null,up=false,dead=false,wait=500,ping,seen=0;const head=str(topic);
+  const open=()=>{if(dead||w&&w.readyState<2)return;let s;try{s=new WebSocket(url,'mqtt')}catch(e){return}w=s;s.binaryType='arraybuffer';const late=setTimeout(()=>{if(!up&&w===s)s.close()},9000);
+    s.onopen=()=>s.send(pk(16,[...str('MQTT'),4,2,0,40,...str('mvm'+Math.random().toString(36).slice(2,14))]));
+    s.onmessage=e=>{const d=new Uint8Array(e.data);seen=Date.now();let p=0; // one frame may hold several packets
+      while(p<d.length){const t=d[p++]>>4;let n=0,m=1,c;do{c=d[p++];n+=(c&127)*m;m*=128}while(c&128);const b=d.subarray(p,p+n);p+=n;
+        if(t===2&&b[1]===0)s.send(pk(130,[0,1,...head,0]));else if(t===9){up=true;wait=500;clearTimeout(late)}else if(t===3){const k=(b[0]<<8|b[1])+2;try{onmsg(JSON.parse(dec.decode(b.subarray(k))))}catch(x){}}}};
+    s.onclose=()=>{clearTimeout(late);if(w!==s)return;up=false;w=null;if(!dead){setTimeout(open,wait);wait=Math.min(8000,wait*2)}}};
+  open();ping=setInterval(()=>{if(up)w.send(new Uint8Array([192,0]))},15000);
+  return{get up(){return up},send(o){if(up&&w.readyState===1&&w.bufferedAmount<20000){const b=enc.encode(JSON.stringify(o)),a=new Uint8Array(head.length+b.length);a.set(head);a.set(b,head.length);w.send(pk(48,a))}},
+    wake(){if(up&&Date.now()-seen>20000){up=false;const o=w;w=null;try{o.close()}catch(e){}}wait=500;open()},close(){dead=true;clearInterval(ping);try{w&&w.close()}catch(e){}}}
+}
 async function dial(code){ // code: join that game; none: open a new one
-  await lib();const mine={peer:'',sameTab:true,kind:'viewer',presence:{},updatedAt:0},id=code||Array.from({length:6},()=>'abcdefghjkmnpqrstuvwxyz23456789'[Math.random()*31|0]).join('');let other=null,cn=null,dirty=1,dead=0;
-  const p=code?new Peer():new Peer('merlot-mustang-'+id);
-  const bind=c=>{cn=c;c.on('data',d=>{if(d&&typeof d==='object'&&!Array.isArray(d))other={peer:c.peer,sameTab:false,kind:'viewer',presence:d,updatedAt:Date.now()}});c.on('open',()=>dirty=1);c.on('close',()=>{if(cn===c){cn=other=null}})};
-  const r={id,peers:()=>other?[mine,other]:[mine],presence:async o=>{const n={...mine.presence};for(const k in o)o[k]===null?delete n[k]:n[k]=o[k];mine.presence=n;dirty=1},close(){dead=1;clearInterval(tm);p.destroy()}};
-  let n=0;const tm=setInterval(()=>{if(cn&&cn.open&&(dirty||++n%20===0)){dirty=0;cn.send(mine.presence)}},33);
-  return new Promise((ok,no)=>{const to=setTimeout(()=>{r.close();no(new Error('slow'))},15000);
-    p.on('error',e=>{if(dead)return;clearTimeout(to);if(N.st==='idle'||N.st==='try'){r.close();no(e)}else if(e.type==='peer-unavailable')menu('That game is closed. Start a new one and send a fresh link.')});
-    p.on('open',i=>{mine.peer=i;if(!code){clearTimeout(to);ok(r)}else{const c=p.connect('merlot-mustang-'+code,{serialization:'json'});bind(c);c.on('open',()=>{clearTimeout(to);ok(r)})}});
-    p.on('connection',c=>{if(cn&&cn.open){c.on('open',()=>c.close());return}bind(c)});
-    p.on('disconnected',()=>{if(!dead)try{p.reconnect()}catch(e){}})})}
+  const id=code||Array.from({length:6},()=>'abcdefghjkmnpqrstuvwxyz23456789'[Math.random()*31|0]).join(''),me=Math.random().toString(36).slice(2,12).padEnd(10,'0');
+  const mine={peer:me,sameTab:true,kind:'viewer',presence:{},updatedAt:0},others=new Map();let seq=0,dirty=true,beat=0,lastRelay=0,dead=false,rtc=null,chan=null,mate=null;
+  const got=m=>{if(dead||!m||typeof m!=='object'||typeof m.f!=='string'||m.f===me||m.f.length>12)return;
+    if(m.s){if(m.t===me)signal(m.f,m.s);return}
+    if(!num(m.n)||!m.d||typeof m.d!=='object'||Array.isArray(m.d))return;const o=others.get(m.f);if(o&&m.n<=o.n)return;
+    if(m.d.bye){others.delete(m.f);return}if(!o&&others.size>5)return;others.set(m.f,{n:m.n,peer:m.f,sameTab:false,kind:'viewer',presence:m.d,updatedAt:Date.now()});if(!o)dirty=true;
+    if(!mate&&me<m.f)call(m.f)};
+  const links=RELAYS.map(u=>relay(u,'mvm-brawl-1/'+id,got)),viaRelay=o=>links.forEach(l=>l.send(o));
+  // the direct channel: one side offers, both send their full description through the relay
+  const mk=to=>{mate=to;const pc=rtc=new RTCPeerConnection({iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478']}]}),use=c=>{c.onopen=()=>{chan=c;dirty=true};c.onclose=()=>{if(chan===c)chan=null};c.onmessage=e=>{try{got(JSON.parse(e.data))}catch(x){}}};pc.ondatachannel=e=>use(e.channel);pc.onconnectionstatechange=()=>{if(rtc===pc&&/failed|closed/.test(pc.connectionState)){chan=null;pc.close();rtc=null;setTimeout(()=>{if(mate===to)mate=null},4000)}};pc.use=use;return pc};
+  const full=pc=>new Promise(r=>{if(pc.iceGatheringState==='complete')return r();const t=setTimeout(r,2500);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);r()}})});
+  const call=async to=>{if(!window.RTCPeerConnection)return;try{const pc=mk(to);pc.use(pc.createDataChannel('g',{ordered:false,maxRetransmits:0}));await pc.setLocalDescription(await pc.createOffer());await full(pc);if(!dead)viaRelay({f:me,t:to,s:{type:'offer',sdp:pc.localDescription.sdp}});setTimeout(()=>{if(rtc===pc&&!chan){pc.close();rtc=null;setTimeout(()=>{if(mate===to)mate=null},15000)}},14000)}catch(e){rtc=null}};
+  let lastSdp='';const signal=async(from,s)=>{try{if(typeof s.sdp!=='string'||s.sdp===lastSdp)return;lastSdp=s.sdp;
+      if(s.type==='offer'){if(rtc)rtc.close();const pc=mk(from);await pc.setRemoteDescription({type:'offer',sdp:s.sdp});await pc.setLocalDescription(await pc.createAnswer());await full(pc);if(!dead)viaRelay({f:me,t:from,s:{type:'answer',sdp:pc.localDescription.sdp}})}
+      else if(s.type==='answer'&&rtc&&rtc.signalingState==='have-local-offer')await rtc.setRemoteDescription({type:'answer',sdp:s.sdp})}catch(e){}};
+  const push=force=>{const now=performance.now(),direct=chan&&chan.readyState==='open';if(!dirty&&!force&&now-beat<800)return;
+    const o={f:me,n:++seq,d:mine.presence};if(direct)try{chan.send(JSON.stringify(o))}catch(e){}
+    if(!direct||now-lastRelay>1000||force){if(!force&&now-lastRelay<45){seq--;return}lastRelay=now;viaRelay(o)}dirty=false;beat=now};
+  const tm=setInterval(()=>{for(const[k,o]of others)if(Date.now()-o.updatedAt>25000)others.delete(k);push()},33);
+  const back=()=>{if(!document.hidden){links.forEach(l=>l.wake());dirty=true}};document.addEventListener('visibilitychange',back);addEventListener('online',back);
+  const r={id,get direct(){return!!chan},get up(){return links.some(l=>l.up)},peers:()=>[mine,...others.values()],presence:async o=>{const n={...mine.presence};for(const k in o)o[k]===null?delete n[k]:n[k]=o[k];mine.presence=n;dirty=true},
+    close(){if(dead)return;mine.presence={bye:1};push(1);dead=true;clearInterval(tm);document.removeEventListener('visibilitychange',back);removeEventListener('online',back);setTimeout(()=>{links.forEach(l=>l.close());try{rtc&&rtc.close()}catch(e){}},250)}};
+  addEventListener('pagehide',e=>{if(!e.persisted&&!dead){mine.presence={bye:1};push(1)}});
+  for(let k=0;k<150&&!r.up;k++)await new Promise(f=>setTimeout(f,100));
+  if(!r.up){r.close();throw new Error('offline')}return r}
 const net0=()=>direct||room,meP=()=>net0().peers().find(p=>p.sameTab),peer=id=>net0().peers().find(p=>p.peer===id);
 function put(o){net0()?.presence(o).catch(()=>{})}
 function leave(){if(N.st!=='idle'){N={st:'idle'};put({st:'idle',vs:null,gid:null,g:null,i:null,rm:null})}if(direct){const d=direct;direct=null;setTimeout(()=>d.close(),150)}}
@@ -510,10 +540,10 @@ async function online(code){
   leave();N={st:'try'};const me=N;panel({t:'Connecting…',m:'One moment.',b:'Cancel',go:()=>menu()});
   if(inHost()){const r=await Promise.race([ready,new Promise(f=>setTimeout(()=>f(null),12000))]);if(N!==me)return;if(!r){N={st:'idle'};menu(NOPE);return}
     wait();panel({t:'Waiting for a rival',m:'Get your friend to open this page and tap Play online. The fight starts by itself.',b:'Cancel',inv:1,go:()=>menu()});return}
-  let d;try{d=await dial(code)}catch(e){if(N!==me)return;N={st:'idle'};menu(e.type==='peer-unavailable'?'That game is closed. Tap Play online to start a new one.':'Could not connect. Check your internet and try again.');return}
+  let d;try{d=await dial(code)}catch(e){if(N!==me)return;N={st:'idle'};menu('Could not connect. Check your internet and try again.');return}
   if(N!==me){d.close();return}direct=d;wait();
-  if(code)panel({t:'Joining…',m:'Found your friend. Starting the fight.',b:'Cancel',go:()=>menu()});
-  else panel({t:'Send this to a friend',m:'The fight starts as soon as they open it. Keep this page open.',link:location.href.split('#')[0]+'#'+d.id,b:'Cancel',go:()=>menu()});
+  if(code){panel({t:'Joining…',m:'Looking for your friend…',b:'Cancel',go:()=>menu()});setTimeout(()=>{if(direct===d&&N.st==='wait')$('msg').textContent='Still looking. Ask your friend to open their game screen again, it will start by itself.'},9000)}
+  else panel({t:'Send this to a friend',m:'Send it, then come back to this page. The fight starts when you are both here.',link:location.href.split('#')[0]+'#'+d.id,b:'Cancel',go:()=>menu()});
 }
 function matched(md,o,sd){N.vs=o.peer;side=sd;gt=0;hist=[];lastSnap=-1;off=null;sent=0;sticky=0;inn={k:0,m:IDLE,at:0};lostT=0;lostAt=performance.now();stale=false;tnSeen=+o.presence.tn?.n||0;
   begin(md,fresh());hats=[0,0];hats[sd]=myHat;hats[1-sd]=HATS[o.presence.h|0]?o.presence.h|0:0;ban=['You are the '+NAME[sd].toLowerCase(),1.500,1];seen.cd=3}
@@ -530,9 +560,9 @@ function net(dt){
     return}
   const o=peer(N.vs);
   if(N.st==='host'&&mode!=='host'){
-    if(offer&&offer.peer===N.vs&&offer.peer<me.peer)return join(offer);
+    if(offer&&offer.peer<me.peer)return join(offer);
     if(o&&o.presence.st==='join'&&o.presence.gid===N.gid)return matched('host',o,side);
-    if(now-N.at>5000)wait();return}
+    if(now-N.at>7000)wait();return}
   if(now-(N.hb||0)>900){N.hb=now;put({hb:now})} // heartbeat, so a pause can recover and a dead phone is noticed
   const here=o&&o.presence.gid===N.gid&&performance.now()-lostAt<15000||o&&o.updatedAt!==lastU;lostT=here?0:lostT+dt;if(lostT>5){menu('Your rival left. Tap Play online for another fight.');return}
   if(!here)return;
@@ -544,7 +574,7 @@ function net(dt){
     if(g&&num(g.n)&&g.n!==lastSnap&&num(g.a)&&num(g.m)&&valid(g.s)){
       lastSnap=g.n;const old=S,n=JSON.parse(JSON.stringify(g.s)),same=n.mn===old.mn&&n.rt>=old.rt-.6;
       if(n.mn!==old.mn)begin('guest',n);
-      N.hm=g.m&8191;for(let k=Math.max(g.a+1,gt-24);k<=gt;k++){const h=hist[k%64]??IDLE;side?step(n,N.hm,h,null,1):step(n,h,N.hm,null,1)}
+      N.hm=g.m&8191;for(let k=Math.max(g.a+1,gt-45);k<=gt;k++){const h=hist[k%64]??IDLE;side?step(n,N.hm,h,null,1):step(n,h,N.hm,null,1)}
       const pv=off||[[0,0,0],[0,0,0]]; // ease corrections instead of jumping
       off=same?[0,1].map(i=>[0,1,2].map(j=>{const d=old.p[i][j]-n.p[i][j];return Math.abs(d)>2.5?0:cl(d+pv[i][j],-2,2)})):null;S=n}}
 }
