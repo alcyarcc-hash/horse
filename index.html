@@ -403,6 +403,7 @@ function world(){ // liquid colour below, stacked glowing orbs around
   orb(-19,3,-24,5,'#4a5cff','#7fe0ff',.8);orb(-17,-3,-21,3.2,'#b8a6ff','#ff6a8a',.8);orb(21,2,-24,5.5,'#ff5a1a','#ffd0a0',.8);orb(24,-3,-17,3.4,'#ff2a6a','#ffa07a',.8);
   orb(-12.5,-4.6,3,1.9,'#ff5a1a','#ffb08a',.8);orb(12.8,-4.8,4,2.2,'#6a5cff','#bff0ff',.7);orb(-10,-5,10,1.4,'#1fc8b0','#c8fff0',.7);orb(9.5,-5,-10,1.7,'#ff2a6a','#ffc0a0',.8);
 }
+const VER=4; // raise on every release: invite links carry it, so friends never get an old saved copy
 const $=i=>document.getElementById(i),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const touch=matchMedia('(pointer:coarse)').matches||'ontouchstart' in window;
 const NAME=['Cup','Horse'],SAY=[['Pfffft','Oops','Silent but deadly','It was the cheese','Smell that vintage'],['NEIGH!!!','I WILL END YOU','WHO FARTED?!','STOP FARTING','I HATE THIS PIZZA']];
@@ -543,7 +544,7 @@ async function online(code){
   let d;try{d=await dial(code)}catch(e){if(N!==me)return;N={st:'idle'};menu('Could not connect. Check your internet and try again.');return}
   if(N!==me){d.close();return}direct=d;wait();
   if(code){panel({t:'Joining…',m:'Looking for your friend…',b:'Cancel',go:()=>menu()});setTimeout(()=>{if(direct===d&&N.st==='wait')$('msg').textContent='Still looking. Ask your friend to open their game screen again, it will start by itself.'},9000)}
-  else panel({t:'Send this to a friend',m:'Send it, then come back to this page. The fight starts when you are both here.',link:location.href.split('#')[0]+'#'+d.id,b:'Cancel',go:()=>menu()});
+  else panel({t:'Send this to a friend',m:'Send it, then come back to this page. The fight starts when you are both here.',link:location.origin+location.pathname+'?v='+VER+'#'+d.id,b:'Cancel',go:()=>menu()});
 }
 function matched(md,o,sd){N.vs=o.peer;side=sd;gt=0;hist=[];lastSnap=-1;off=null;sent=0;sticky=0;inn={k:0,m:IDLE,at:0};lostT=0;lostAt=performance.now();stale=false;tnSeen=+o.presence.tn?.n||0;
   begin(md,fresh());hats=[0,0];hats[sd]=myHat;hats[1-sd]=HATS[o.presence.h|0]?o.presence.h|0:0;ban=['You are the '+NAME[sd].toLowerCase(),1.500,1];seen.cd=3}
